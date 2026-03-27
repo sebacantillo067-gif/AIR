@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="theme-color" content="#000810">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>DroneEye — Detección de Drones</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Exo+2:wght@300;400;600;800&display=swap">
+
+<style>
+/* ══════════════════════════════════════════════
+   DESIGN SYSTEM — Military-tech aesthetic
+   Dark, HUD-inspired, high-contrast scan lines
+   ══════════════════════════════════════════════ */
+:root {
+  --bg:        #000810;
+  --bg2:       #010f1f;
+  --panel:     #030d1e;
+  --border:    rgba(0,200,120,0.18);
+  --accent:    #00e87a;
+  --accent2:   #00b4ff;
+  --danger:    #ff3c4e;
+  --warn:      #ffb820;
+  --text:      #b8d4c8;
+  --text-dim:  #4a7060;
+  --mono:      'Share Tech Mono', monospace;
+  --sans:      'Exo 2', sans-serif;
+  --glow:      0 0 12px rgba(0,232,122,0.4);
+  --glow-r:    0 0 18px rgba(255,60,78,0.6);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Scanline overlay */
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(
+    0deg, transparent, transparent 2px,
+    rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px
+  );
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* ─ App shell ─ */
+#app {
+  width: 100vw; height: 100dvh;
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+
+/* ─ Header ─ */
+header {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px;
+  background: linear-gradient(90deg, #000c1a 0%, #010f1f 100%);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.logo {
+  font-family: var(--mono);
+  font-size: 1.2rem;
+  color: var(--accent);
+  letter-spacing: 0.12em;
+  text-shadow: var(--glow);
+}
+
+.logo span { color: var(--accent2); }
+
+.header-right {
+  margin-left: auto;
+  display: flex; align-items: center; gap: 10px;
+}
+
+.status-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--text-dim);
+  transition: background .3s, box-shadow .3s;
+}
+.status-dot.online { background: var(--accent); box-shadow: var(--glow); animation: pulse-g 2s infinite; }
+.status-dot.alert  { background: var(--danger); box-shadow: var(--glow-r); animation: pulse-r 0.6s infinite; }
+
+.status-label { font-family: var(--mono); font-size: .7rem; color: var(--text-dim); }
+
+/* ─ Nav tabs ─ */
+.tabs {
+  display: flex;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.tab {
+  flex: 1; padding: 10px 4px;
+  font-family: var(--mono); font-size: .72rem; letter-spacing: .06em;
+  color: var(--text-dim); text-align: center;
+  cursor: pointer; border: none; background: none;
+  border-bottom: 2px solid transparent;
+  transition: all .2s;
+}
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab:hover:not(.active) { color: var(--text); }
+
+/* ─ Views ─ */
+.view { display: none; flex: 1; overflow: hidden; }
+.view.active { display: flex; flex-direction: column; }
+
+/* ═══ CAMERA VIEW ═══ */
+#camera-view { position: relative; background: #000; }
+
+#video-container {
+  position: relative; flex: 1;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
+}
+
+#localVideo {
+  width: 100%; height: 100%;
+  object-fit: cover;
+}
+
+/* HUD overlay */
+#hud {
+  position: absolute; inset: 0;
+  pointer-events: none;
+}
+
+.hud-corner {
+  position: absolute; width: 24px; height: 24px;
+  border-color: var(--accent); border-style: solid;
+  opacity: .6;
+}
+.hud-corner.tl { top: 12px; left: 12px; border-width: 2px 0 0 2px; }
+.hud-corner.tr { top: 12px; right: 12px; border-width: 2px 2px 0 0; }
+.hud-corner.bl { bottom: 12px; left: 12px; border-width: 0 0 2px 2px; }
+.hud-corner.br { bottom: 12px; right: 12px; border-width: 0 2px 2px 0; }
+
+#crosshair {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%,-50%);
+  width: 32px; height: 32px; opacity: .35;
+}
+#crosshair::before, #crosshair::after {
+  content: ''; position: absolute; background: var(--accent);
+}
+#crosshair::before { width: 100%; height: 1px; top: 50%; left: 0; }
+#crosshair::after  { width: 1px; height: 100%; left: 50%; top: 0; }
+
+#detection-overlay {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+}
+
+#hud-info {
+  position: absolute; top: 16px; right: 16px;
+  font-family: var(--mono); font-size: .65rem;
+  color: var(--accent); opacity: .7;
+  text-align: right; line-height: 1.6;
+}
+
+#scan-line {
+  position: absolute; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0;
+  animation: scan 3s linear infinite;
+}
+
+/* Drone alert banner */
+#alert-banner {
+  position: absolute; bottom: 80px; left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: var(--danger); color: #fff;
+  font-family: var(--mono); font-size: .8rem;
+  padding: 8px 24px; border-radius: 4px;
+  letter-spacing: .1em;
+  opacity: 0; transition: all .3s;
+  white-space: nowrap;
+  box-shadow: var(--glow-r);
+}
+#alert-banner.show {
+  opacity: 1; transform: translateX(-50%) translateY(0);
+}
+
+/* Camera controls */
+#cam-controls {
+  display: flex; gap: 10px; padding: 12px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0; align-items: center;
+}
+
+.btn {
+  font-family: var(--mono); font-size: .75rem;
+  letter-spacing: .08em; cursor: pointer;
+  border: 1px solid; border-radius: 3px;
+  padding: 8px 16px;
+  transition: all .2s; background: transparent;
+}
+.btn-primary {
+  border-color: var(--accent); color: var(--accent);
+}
+.btn-primary:hover { background: var(--accent); color: #000; box-shadow: var(--glow); }
+.btn-primary:disabled { opacity: .3; cursor: not-allowed; }
+.btn-danger {
+  border-color: var(--danger); color: var(--danger);
+}
+.btn-danger:hover { background: var(--danger); color: #fff; }
+
+.cam-info {
+  margin-left: auto; font-family: var(--mono); font-size: .65rem;
+  color: var(--text-dim); line-height: 1.5;
+}
+
+/* ═══ DASHBOARD VIEW ═══ */
+#dashboard-view {
+  overflow-y: auto;
+  padding: 12px;
+  gap: 10px;
+  display: none;
+  flex-direction: column;
+}
+#dashboard-view.active { display: flex; }
+
+.stat-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+}
+
+.stat-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 12px;
+}
+
+.stat-label {
+  font-family: var(--mono); font-size: .6rem;
+  color: var(--text-dim); letter-spacing: .08em;
+  margin-bottom: 4px;
+}
+
+.stat-value {
+  font-family: var(--mono); font-size: 1.4rem;
+  color: var(--accent); font-weight: bold;
+}
+
+.stat-value.danger { color: var(--danger); }
+.stat-value.warn   { color: var(--warn); }
+
+/* mini chart */
+#mini-chart {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px; padding: 12px;
+}
+.chart-label { font-family: var(--mono); font-size: .65rem; color: var(--text-dim); margin-bottom: 8px; }
+#chart-bars {
+  display: flex; align-items: flex-end; gap: 3px; height: 60px;
+}
+.bar {
+  flex: 1; background: var(--accent); border-radius: 2px 2px 0 0;
+  opacity: .7; min-height: 2px;
+  transition: height .4s ease;
+}
+.bar.hot { background: var(--danger); opacity: 1; }
+
+/* ═══ EVENTS VIEW ═══ */
+#events-view {
+  overflow: hidden;
+  display: none; flex-direction: column;
+}
+#events-view.active { display: flex; }
+
+.events-header {
+  padding: 10px 14px;
+  font-family: var(--mono); font-size: .65rem;
+  color: var(--text-dim); letter-spacing: .06em;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  display: flex; align-items: center; gap: 8px;
+}
+
+.events-count {
+  margin-left: auto;
+  background: var(--danger); color: #fff;
+  font-size: .6rem; padding: 2px 7px; border-radius: 10px;
+  display: none;
+}
+.events-count.show { display: inline; }
+
+#event-list {
+  flex: 1; overflow-y: auto; padding: 8px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+
+.event-item {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px; padding: 10px 12px;
+  animation: slideIn .3s ease;
+}
+.event-item.drone {
+  border-color: rgba(255,60,78,.4);
+  background: rgba(255,60,78,.04);
+}
+
+.event-header {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 4px;
+}
+.event-type {
+  font-family: var(--mono); font-size: .65rem;
+  color: var(--text-dim); letter-spacing: .05em;
+}
+.event-type.drone { color: var(--danger); }
+.event-badge {
+  font-family: var(--mono); font-size: .58rem;
+  background: rgba(255,60,78,.15); color: var(--danger);
+  padding: 1px 6px; border-radius: 2px;
+}
+.event-time {
+  margin-left: auto; font-family: var(--mono);
+  font-size: .6rem; color: var(--text-dim);
+}
+.event-detail {
+  font-size: .72rem; color: var(--text);
+  line-height: 1.4;
+}
+.event-geo {
+  font-family: var(--mono); font-size: .6rem;
+  color: var(--accent2); margin-top: 3px;
+}
+
+/* ═══ SETUP VIEW ═══ */
+#setup-view {
+  overflow-y: auto; padding: 16px;
+  gap: 14px; display: none; flex-direction: column;
+}
+#setup-view.active { display: flex; }
+
+.setup-card {
+  background: var(--panel);
+  border: 1px solid var(--border); border-radius: 4px;
+  padding: 14px;
+}
+
+.setup-title {
+  font-family: var(--mono); font-size: .7rem;
+  color: var(--accent); letter-spacing: .1em;
+  margin-bottom: 12px;
+}
+
+.form-row { margin-bottom: 10px; }
+.form-label {
+  display: block; font-family: var(--mono);
+  font-size: .62rem; color: var(--text-dim);
+  margin-bottom: 4px; letter-spacing: .05em;
+}
+.form-input {
+  width: 100%; padding: 8px 10px;
+  background: rgba(0,200,120,.05);
+  border: 1px solid var(--border); border-radius: 3px;
+  color: var(--text); font-family: var(--mono); font-size: .78rem;
+  outline: none;
+  transition: border-color .2s;
+}
+.form-input:focus { border-color: var(--accent); }
+
+.token-display {
+  font-family: var(--mono); font-size: .62rem;
+  color: var(--accent2); word-break: break-all;
+  background: rgba(0,180,255,.05); padding: 8px;
+  border: 1px solid rgba(0,180,255,.2); border-radius: 3px;
+  margin-top: 6px; display: none;
+}
+
+.info-block {
+  font-size: .72rem; line-height: 1.6;
+  color: var(--text-dim); padding: 10px;
+  border-left: 2px solid var(--accent2);
+}
+
+/* ─ Animations ─ */
+@keyframes pulse-g {
+  0%,100% { box-shadow: 0 0 4px rgba(0,232,122,.4); }
+  50%      { box-shadow: 0 0 12px rgba(0,232,122,.8); }
+}
+@keyframes pulse-r {
+  0%,100% { box-shadow: 0 0 4px rgba(255,60,78,.5); opacity: 1; }
+  50%      { box-shadow: 0 0 18px rgba(255,60,78,1); opacity: .7; }
+}
+@keyframes scan {
+  0%   { top: 0;    opacity: .6; }
+  90%  { top: 100%; opacity: .2; }
+  100% { top: 100%; opacity: 0; }
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ═══ HEADER ═══ -->
+  <header>
+    <div class="logo">DRONE<span>EYE</span></div>
+    <div class="header-right">
+      <div class="status-dot" id="statusDot"></div>
+      <span class="status-label" id="statusLabel">OFFLINE</span>
+    </div>
+  </header>
+
+  <!-- ═══ TABS ═══ -->
+  <div class="tabs">
+    <button class="tab active" data-view="camera">⬡ CÁMARA</button>
+    <button class="tab" data-view="dashboard">◈ STATS</button>
+    <button class="tab" data-view="events">◉ EVENTOS</button>
+    <button class="tab" data-view="setup">⚙ CONFIG</button>
+  </div>
+
+  <!-- ═══ CAMERA VIEW ═══ -->
+  <div id="camera-view" class="view active">
+    <div id="video-container">
+      <video id="localVideo" autoplay muted playsinline></video>
+      <img id="detection-overlay" style="display:none">
+      <div id="hud">
+        <div class="hud-corner tl"></div>
+        <div class="hud-corner tr"></div>
+        <div class="hud-corner bl"></div>
+        <div class="hud-corner br"></div>
+        <div id="crosshair"></div>
+        <div id="scan-line"></div>
+        <div id="hud-info">
+          <div id="hud-fps">FPS: --</div>
+          <div id="hud-lat">LAT: --</div>
+          <div id="hud-lng">LNG: --</div>
+          <div id="hud-det">DET: 0</div>
+        </div>
+      </div>
+      <div id="alert-banner">⚠ DRON DETECTADO</div>
+    </div>
+    <div id="cam-controls">
+      <button class="btn btn-primary" id="btnStart">INICIAR</button>
+      <button class="btn btn-danger" id="btnStop" disabled>DETENER</button>
+      <div class="cam-info">
+        <div id="camRes">RES: --</div>
+        <div id="camFrames">FRAMES: 0</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ DASHBOARD VIEW ═══ -->
+  <div id="dashboard-view" class="view">
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="stat-label">DRONES DETECTADOS</div>
+        <div class="stat-value danger" id="st-drones">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">DISPOSITIVOS ACTIVOS</div>
+        <div class="stat-value" id="st-devices">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">FRAMES ENVIADOS</div>
+        <div class="stat-value" id="st-frames">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">TOTAL EVENTOS</div>
+        <div class="stat-value warn" id="st-events">0</div>
+      </div>
+    </div>
+    <div id="mini-chart">
+      <div class="chart-label">DETECCIONES — ÚLTIMA HORA (por minuto)</div>
+      <div id="chart-bars"></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">ÚLTIMA DETECCIÓN</div>
+      <div style="font-family:var(--mono);font-size:.75rem;color:var(--text);margin-top:6px" id="last-det-info">
+        Sin detecciones recientes
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ EVENTS VIEW ═══ -->
+  <div id="events-view" class="view">
+    <div class="events-header">
+      LOG DE EVENTOS
+      <span class="events-count" id="eventsBadge">0</span>
+      <button class="btn btn-primary" id="btnClearEvents" style="padding:4px 10px;font-size:.6rem;margin-left:auto">LIMPIAR</button>
+    </div>
+    <div id="event-list">
+      <div style="font-family:var(--mono);font-size:.7rem;color:var(--text-dim);text-align:center;padding:20px">
+        Sin eventos aún
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ SETUP VIEW ═══ -->
+  <div id="setup-view" class="view">
+    <div class="setup-card">
+      <div class="setup-title">REGISTRAR DISPOSITIVO</div>
+      <div class="form-row">
+        <label class="form-label">NOMBRE DEL DISPOSITIVO</label>
+        <input class="form-input" id="deviceName" placeholder="Ej: Puesto Norte" value="Dispositivo-1">
+      </div>
+      <div class="form-row">
+        <label class="form-label">UBICACIÓN (opcional)</label>
+        <input class="form-input" id="deviceLocation" placeholder="Ej: Sector A, Edificio 3">
+      </div>
+      <div class="form-row">
+        <label class="form-label">URL DEL SERVIDOR</label>
+        <input class="form-input" id="serverUrl" placeholder="https://tu-servidor.com" value="https://localhost">
+      </div>
+      <button class="btn btn-primary" id="btnRegister" style="width:100%;margin-top:4px">REGISTRAR Y CONECTAR</button>
+      <div class="token-display" id="tokenDisplay"></div>
+    </div>
+
+    <div class="setup-card">
+      <div class="setup-title">PARÁMETROS DE DETECCIÓN</div>
+      <div class="form-row">
+        <label class="form-label">CONFIANZA MÍNIMA: <span id="confVal">45%</span></label>
+        <input type="range" min="20" max="90" value="45" id="confRange"
+               style="width:100%;accent-color:var(--accent)">
+      </div>
+      <div class="form-row">
+        <label class="form-label">CALIDAD DE STREAM</label>
+        <select class="form-input" id="qualitySelect">
+          <option value="0.5">Baja (rápido)</option>
+          <option value="0.7" selected>Media (recomendado)</option>
+          <option value="0.9">Alta (requiere buena red)</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label class="form-label">CÁMARA</label>
+        <select class="form-input" id="cameraSelect">
+          <option value="environment">Trasera</option>
+          <option value="user">Frontal</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="setup-card">
+      <div class="info-block">
+        <strong style="color:var(--accent2)">CÓMO FUNCIONA</strong><br><br>
+        1. Registra el dispositivo → obtienes un token JWT<br>
+        2. Ve a Cámara → pulsa INICIAR<br>
+        3. El video se transmite por WebSocket cifrado<br>
+        4. El servidor corre YOLOv8 y devuelve detecciones<br>
+        5. Las alertas llegan en tiempo real a todos los dispositivos
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ══════════════════════════════════════════════
+   DroneEye Frontend — Core Logic
+   ══════════════════════════════════════════════ */
+
+// ─ State ─────────────────────────────────────
+const state = {
+  deviceId: localStorage.getItem('de_deviceId') || null,
+  token:    localStorage.getItem('de_token')    || null,
+  serverUrl: localStorage.getItem('de_serverUrl') || 'https://localhost',
+  ws: null,
+  stream: null,
+  streaming: false,
+  frameCount: 0,
+  droneCount: 0,
+  events: [],
+  geo: null,
+  fpsTracker: { count: 0, ts: Date.now() },
+  chartData: new Array(30).fill(0),   // last 30s
+  quality: 0.7,
+};
+
+// ─ DOM refs ───────────────────────────────────
+const $ = id => document.getElementById(id);
+const video     = $('localVideo');
+const overlay   = $('detection-overlay');
+const alertBan  = $('alert-banner');
+const statusDot = $('statusDot');
+const statusLbl = $('statusLabel');
+const eventList = $('event-list');
+
+// ─ Tab routing ────────────────────────────────
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab, .view').forEach(el => el.classList.remove('active'));
+    tab.classList.add('active');
+    $(`${tab.dataset.view}-view`).classList.add('active');
+    if (tab.dataset.view === 'dashboard') refreshStats();
+  });
+});
+
+// ─ Geolocation ───────────────────────────────
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(pos => {
+    state.geo = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    $('hud-lat').textContent = `LAT: ${state.geo.lat.toFixed(5)}`;
+    $('hud-lng').textContent = `LNG: ${state.geo.lng.toFixed(5)}`;
+  }, null, { enableHighAccuracy: true });
+}
+
+// ─ Register ───────────────────────────────────
+$('btnRegister').addEventListener('click', async () => {
+  const url     = $('serverUrl').value.trim();
+  const name    = $('deviceName').value.trim() || 'Device';
+  const loc     = $('deviceLocation').value.trim();
+
+  try {
+    const res = await fetch(`${url}/api/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_name: name, location: loc }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+
+    state.deviceId = data.device_id;
+    state.token    = data.token;
+    state.serverUrl = url;
+    localStorage.setItem('de_deviceId', data.device_id);
+    localStorage.setItem('de_token', data.token);
+    localStorage.setItem('de_serverUrl', url);
+
+    const td = $('tokenDisplay');
+    td.textContent = `ID: ${data.device_id} | TOKEN: ${data.token.slice(0,32)}...`;
+    td.style.display = 'block';
+    addEvent({ type: 'system', msg: `Registrado como ${name} (${data.device_id})` });
+  } catch (e) {
+    alert('Error de registro: ' + e.message);
+  }
+});
+
+// ─ Camera ─────────────────────────────────────
+$('btnStart').addEventListener('click', startStreaming);
+$('btnStop').addEventListener('click', stopStreaming);
+
+async function startStreaming() {
+  if (!state.deviceId) { alert('Primero registra el dispositivo en CONFIG'); return; }
+
+  const facing = $('cameraSelect').value;
+  try {
+    state.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    video.srcObject = state.stream;
+
+    const vt = state.stream.getVideoTracks()[0];
+    const s  = vt.getSettings();
+    $('camRes').textContent = `RES: ${s.width}x${s.height}`;
+
+    connectWebSocket();
+    $('btnStart').disabled = true;
+    $('btnStop').disabled  = false;
+  } catch (e) {
+    alert('Error de cámara: ' + e.message);
+  }
+}
+
+function stopStreaming() {
+  state.streaming = false;
+  if (state.ws) { state.ws.close(); state.ws = null; }
+  if (state.stream) { state.stream.getTracks().forEach(t => t.stop()); state.stream = null; }
+  video.srcObject = null;
+  overlay.style.display = 'none';
+  setStatus('offline');
+  $('btnStart').disabled = false;
+  $('btnStop').disabled  = true;
+}
+
+// ─ WebSocket ──────────────────────────────────
+function connectWebSocket() {
+  const proto = state.serverUrl.startsWith('https') ? 'wss' : 'ws';
+  const base  = state.serverUrl.replace(/^https?/, '');
+  const wsUrl = `${proto}${base}/ws/${state.deviceId}?token=${state.token}`;
+
+  state.ws = new WebSocket(wsUrl);
+
+  state.ws.onopen = () => {
+    state.streaming = true;
+    setStatus('online');
+    addEvent({ type: 'system', msg: 'Stream iniciado' });
+    requestAnimationFrame(sendFrame);
+  };
+
+  state.ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'detection') handleDetection(msg);
+    else if (msg.type === 'alert')  handleAlert(msg);
+  };
+
+  state.ws.onclose = () => {
+    state.streaming = false;
+    setStatus('offline');
+    addEvent({ type: 'system', msg: 'Conexión cerrada' });
+  };
+
+  state.ws.onerror = () => {
+    addEvent({ type: 'error', msg: 'Error de conexión WebSocket' });
+  };
+}
+
+// ─ Frame capture & send ───────────────────────
+const canvas = document.createElement('canvas');
+const ctx    = canvas.getContext('2d');
+
+function sendFrame() {
+  if (!state.streaming || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+
+  canvas.width  = video.videoWidth  || 640;
+  canvas.height = video.videoHeight || 480;
+  ctx.drawImage(video, 0, 0);
+
+  canvas.toBlob(blob => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const b64 = reader.result.split(',')[1];
+      state.ws.send(JSON.stringify({
+        type: 'frame',
+        data: b64,
+        geo: state.geo,
+      }));
+      state.frameCount++;
+      $('camFrames').textContent = `FRAMES: ${state.frameCount}`;
+      $('st-frames').textContent = state.frameCount;
+
+      // FPS tracking
+      state.fpsTracker.count++;
+      const now = Date.now();
+      if (now - state.fpsTracker.ts >= 1000) {
+        $('hud-fps').textContent = `FPS: ${state.fpsTracker.count}`;
+        state.fpsTracker = { count: 0, ts: now };
+        // push chart sample
+        state.chartData.push(0);
+        if (state.chartData.length > 30) state.chartData.shift();
+        renderChart();
+      }
+
+      setTimeout(() => requestAnimationFrame(sendFrame), 200); // ~5fps to server
+    };
+    reader.readAsDataURL(blob);
+  }, 'image/jpeg', parseFloat($('qualitySelect').value));
+}
+
+// ─ Detection response handler ─────────────────
+function handleDetection(msg) {
+  // Show annotated frame
+  if (msg.annotated) {
+    overlay.src = `data:image/jpeg;base64,${msg.annotated}`;
+    overlay.style.display = 'block';
+  }
+
+  const count = msg.detections.length;
+  $('hud-det').textContent = `DET: ${count}`;
+
+  if (count > 0) {
+    state.droneCount += count;
+    $('st-drones').textContent = state.droneCount;
+
+    // Increment chart bar for current second
+    if (state.chartData.length > 0)
+      state.chartData[state.chartData.length - 1] += count;
+    renderChart();
+
+    showAlertBanner(msg.detections);
+    setStatus('alert');
+    addEvent({
+      type: 'drone',
+      msg: `${count} dron(es) detectado(s) — confianza: ${(msg.detections[0].confidence * 100).toFixed(0)}%`,
+      geo: msg.geo,
+      detections: msg.detections,
+    });
+
+    setTimeout(() => setStatus('online'), 3000);
+  }
+}
+
+function handleAlert(msg) {
+  // Alert from another device
+  addEvent({
+    type: 'drone',
+    msg: `ALERTA de ${msg.device_id}: dron detectado`,
+    geo: msg.geo,
+    detections: msg.detections,
+  });
+  setStatus('alert');
+  setTimeout(() => setStatus('online'), 3000);
+}
+
+// ─ Alert banner ───────────────────────────────
+let alertTimer;
+function showAlertBanner(detections) {
+  const label = detections[0]?.label || 'OBJETO';
+  alertBan.textContent = `⚠ ${label.toUpperCase()} DETECTADO`;
+  alertBan.classList.add('show');
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(() => alertBan.classList.remove('show'), 3000);
+
+  // Vibrate if supported
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+}
+
+// ─ Events log ─────────────────────────────────
+function addEvent(ev) {
+  ev.ts = new Date().toLocaleTimeString('es', { hour12: false });
+  state.events.unshift(ev);
+  $('st-events').textContent = state.events.length;
+
+  const badge = $('eventsBadge');
+  badge.textContent = state.events.filter(e => e.type === 'drone').length;
+  badge.classList.toggle('show', parseInt(badge.textContent) > 0);
+
+  renderEvents();
+  updateLastDetection(ev);
+}
+
+function renderEvents() {
+  if (state.events.length === 0) {
+    eventList.innerHTML = `<div style="font-family:var(--mono);font-size:.7rem;color:var(--text-dim);text-align:center;padding:20px">Sin eventos aún</div>`;
+    return;
+  }
+  eventList.innerHTML = state.events.slice(0, 80).map(e => `
+    <div class="event-item ${e.type === 'drone' ? 'drone' : ''}">
+      <div class="event-header">
+        <span class="event-type ${e.type === 'drone' ? 'drone' : ''}">${e.type.toUpperCase()}</span>
+        ${e.type === 'drone' ? `<span class="event-badge">ALERTA</span>` : ''}
+        <span class="event-time">${e.ts}</span>
+      </div>
+      <div class="event-detail">${e.msg}</div>
+      ${e.geo ? `<div class="event-geo">◎ ${e.geo.lat.toFixed(5)}, ${e.geo.lng.toFixed(5)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+$('btnClearEvents').addEventListener('click', () => {
+  state.events = [];
+  renderEvents();
+  $('eventsBadge').classList.remove('show');
+});
+
+// ─ Stats refresh ──────────────────────────────
+async function refreshStats() {
+  if (!state.token || !state.serverUrl) return;
+  try {
+    const res = await fetch(`${state.serverUrl}/api/stats`, {
+      headers: { Authorization: `Bearer ${state.token}` },
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    $('st-devices').textContent = data.active_devices;
+    $('st-drones').textContent  = data.drone_detections;
+    $('st-events').textContent  = data.total_events;
+  } catch {}
+}
+
+function updateLastDetection(ev) {
+  if (ev.type === 'drone') {
+    $('last-det-info').innerHTML =
+      `${ev.ts} — ${ev.msg}${ev.geo ? `<br><span style="color:var(--accent2);font-family:var(--mono);font-size:.65rem">◎ ${ev.geo.lat.toFixed(5)}, ${ev.geo.lng.toFixed(5)}</span>` : ''}`;
+  }
+}
+
+// ─ Mini chart ─────────────────────────────────
+function renderChart() {
+  const bars  = $('chart-bars');
+  const max   = Math.max(...state.chartData, 1);
+  bars.innerHTML = state.chartData.map((v, i) => {
+    const h = Math.round((v / max) * 100);
+    const hot = v > 0 ? 'hot' : '';
+    return `<div class="bar ${hot}" style="height:${Math.max(h, 2)}%"></div>`;
+  }).join('');
+}
+
+// Initialise chart
+for (let i = 0; i < 30; i++) state.chartData.push(0);
+renderChart();
+
+// ─ Sliders ────────────────────────────────────
+$('confRange').addEventListener('input', e => {
+  $('confVal').textContent = `${e.target.value}%`;
+});
+
+// ─ Status helper ──────────────────────────────
+function setStatus(s) {
+  statusDot.className = `status-dot ${s}`;
+  statusLbl.textContent = s.toUpperCase();
+}
+
+// ─ Pre-fill saved config ──────────────────────
+if (state.serverUrl) $('serverUrl').value = state.serverUrl;
+if (state.deviceId)  addEvent({ type: 'system', msg: `Dispositivo guardado: ${state.deviceId}` });
+</script>
+</body>
+</html>
